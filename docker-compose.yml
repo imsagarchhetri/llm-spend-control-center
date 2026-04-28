@@ -1,0 +1,45 @@
+# Full production-shaped stack: gateway + Postgres + Redis + Celery worker + dashboard.
+#   docker compose up --build
+#   open http://localhost:8000/docs  and  http://localhost:8501
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: spend
+      POSTGRES_PASSWORD: spend
+      POSTGRES_DB: spend
+    ports: ["5432:5432"]
+    volumes: ["pg_data:/var/lib/postgresql/data"]
+
+  redis:
+    image: redis:7
+    ports: ["6379:6379"]
+
+  api:
+    build: .
+    ports: ["8000:8000"]
+    depends_on: [postgres, redis]
+    environment: &env
+      database_url: postgresql+psycopg2://spend:spend@postgres:5432/spend
+      redis_url: redis://redis:6379/0
+      celery_broker_url: redis://redis:6379/1
+      celery_always_eager: "false"
+      llm_provider: ${LLM_PROVIDER:-test}
+      openai_api_key: ${OPENAI_API_KEY:-}
+
+  worker:
+    build: .
+    command: celery -A app.tasks.celery_app worker --loglevel=info
+    depends_on: [redis, postgres]
+    environment: *env
+
+  dashboard:
+    build: .
+    command: streamlit run ui/streamlit_app.py --server.address 0.0.0.0 --server.port 8501
+    ports: ["8501:8501"]
+    depends_on: [api]
+    environment:
+      SPEND_API_URL: http://api:8000
+
+volumes:
+  pg_data:
